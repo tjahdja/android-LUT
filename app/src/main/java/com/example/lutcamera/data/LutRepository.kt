@@ -1,0 +1,136 @@
+package com.example.lutcamera.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+class LutRepository(private val context: Context) {
+
+    private val userLutsDir: File by lazy {
+        File(context.filesDir, "luts").apply { mkdirs() }
+    }
+
+    private val cubeCache = ConcurrentHashMap<String, LutCube>()
+
+    suspend fun loadPresets(): List<LutPreset> = withContext(Dispatchers.IO) {
+        val list = mutableListOf(LutPreset.ORIGINAL)
+
+        val assetFiles = context.assets.list("luts")
+            ?.filter { it.endsWith(".cube", ignoreCase = true) }
+            ?.sorted()
+            .orEmpty()
+
+        for (fileName in assetFiles) {
+            list += LutPreset(
+                id = "asset:$fileName",
+                name = formatName(fileName),
+                assetPath = "luts/$fileName",
+                isBuiltIn = true
+            )
+        }
+
+        val importedFiles = userLutsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".cube", ignoreCase = true) }
+            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+            .orEmpty()
+
+        for (file in importedFiles) {
+            list += LutPreset(
+                id = "file:${file.name}",
+                name = formatName(file.name),
+                filePath = file.absolutePath,
+                isBuiltIn = false
+            )
+        }
+
+        list
+    }
+
+    suspend fun loadCube(preset: LutPreset): LutCube? = withContext(Dispatchers.IO) {
+        if (preset.isOriginal) return@withContext null
+        cubeCache[preset.id]?.let { return@withContext it }
+
+        val parsed = when {
+            preset.assetPath != null -> context.assets.open(preset.assetPath).use {
+                CubeParser.parse(it)
+            }
+            preset.filePath != null -> FileInputStream(preset.filePath).use {
+                CubeParser.parse(it)
+            }
+            else -> return@withContext null
+        }
+
+        cubeCache[preset.id] = parsed
+        parsed
+    }
+
+    suspend fun importCube(uri: Uri): Result<LutPreset> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawName = resolveDisplayName(uri) ?: "imported_${System.currentTimeMillis()}.cube"
+            val safeBase = rawName
+                .substringBeforeLast('.')
+                .replace(Regex("[^a-zA-Z0-9 _-]"), "_")
+                .trim()
+                .ifEmpty { "lut_${System.currentTimeMillis()}" }
+            var dest = File(userLutsDir, "$safeBase.cube")
+            var suffix = 1
+            while (dest.exists()) {
+                dest = File(userLutsDir, "${safeBase}_$suffix.cube")
+                suffix++
+            }
+
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Cannot open selected file")
+
+            // Validate before keeping
+            val cube = try {
+                FileInputStream(dest).use { CubeParser.parse(it) }
+            } catch (e: Exception) {
+                dest.delete()
+                throw e
+            }
+
+            val preset = LutPreset(
+                id = "file:${dest.name}",
+                name = formatName(dest.name),
+                filePath = dest.absolutePath,
+                isBuiltIn = false
+            )
+            cubeCache[preset.id] = cube
+            preset
+        }
+    }
+
+    suspend fun deletePreset(preset: LutPreset) = withContext(Dispatchers.IO) {
+        if (preset.isBuiltIn || preset.filePath == null) return@withContext
+        File(preset.filePath).delete()
+        cubeCache.remove(preset.id)
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return context.contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    private fun formatName(fileName: String): String {
+        return fileName
+            .substringBeforeLast('.')
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.replaceFirstChar { it.titlecase(Locale.ROOT) }
+            }
+    }
+}
