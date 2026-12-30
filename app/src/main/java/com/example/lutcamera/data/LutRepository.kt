@@ -73,39 +73,58 @@ class LutRepository(private val context: Context) {
     suspend fun importCube(uri: Uri): Result<LutPreset> = withContext(Dispatchers.IO) {
         runCatching {
             val rawName = resolveDisplayName(uri) ?: "imported_${System.currentTimeMillis()}.cube"
-            val safeBase = rawName
-                .substringBeforeLast('.')
-                .replace(Regex("[^a-zA-Z0-9 _-]"), "_")
-                .trim()
-                .ifEmpty { "lut_${System.currentTimeMillis()}" }
-            var dest = File(userLutsDir, "$safeBase.cube")
-            var suffix = 1
-            while (dest.exists()) {
-                dest = File(userLutsDir, "${safeBase}_$suffix.cube")
-                suffix++
-            }
+            val dest = uniqueUserLutFile(rawName)
 
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
             } ?: error("Cannot open selected file")
 
-            // Validate before keeping
-            val cube = try {
-                FileInputStream(dest).use { CubeParser.parse(it) }
-            } catch (e: Exception) {
-                dest.delete()
-                throw e
-            }
-
-            val preset = LutPreset(
-                id = "file:${dest.name}",
-                name = formatName(dest.name),
-                filePath = dest.absolutePath,
-                isBuiltIn = false
-            )
-            cubeCache[preset.id] = cube
-            preset
+            validateAndCache(dest)
         }
+    }
+
+    suspend fun saveGeneratedCube(name: String, params: LutParams): Result<LutPreset> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dest = uniqueUserLutFile("$name.cube")
+                dest.outputStream().use { output ->
+                    LutGenerator.writeCube(params = params, title = name, outputStream = output)
+                }
+                validateAndCache(dest)
+            }
+        }
+
+    private fun uniqueUserLutFile(rawName: String): File {
+        val safeBase = rawName
+            .substringBeforeLast('.')
+            .replace(Regex("[^a-zA-Z0-9 _-]"), "_")
+            .trim()
+            .ifEmpty { "lut_${System.currentTimeMillis()}" }
+        var dest = File(userLutsDir, "$safeBase.cube")
+        var suffix = 1
+        while (dest.exists()) {
+            dest = File(userLutsDir, "${safeBase}_$suffix.cube")
+            suffix++
+        }
+        return dest
+    }
+
+    private fun validateAndCache(dest: File): LutPreset {
+        val cube = try {
+            FileInputStream(dest).use { CubeParser.parse(it) }
+        } catch (e: Exception) {
+            dest.delete()
+            throw e
+        }
+
+        val preset = LutPreset(
+            id = "file:${dest.name}",
+            name = formatName(dest.name),
+            filePath = dest.absolutePath,
+            isBuiltIn = false
+        )
+        cubeCache[preset.id] = cube
+        return preset
     }
 
     suspend fun deletePreset(preset: LutPreset) = withContext(Dispatchers.IO) {

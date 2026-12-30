@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.lutcamera.camera.CameraController
 import com.example.lutcamera.data.LutCube
+import com.example.lutcamera.data.LutGenerator
+import com.example.lutcamera.data.LutParams
 import com.example.lutcamera.data.LutPreset
 import com.example.lutcamera.data.LutRepository
 import com.example.lutcamera.ui.CameraScreen
@@ -87,6 +89,12 @@ class MainActivity : ComponentActivity() {
                 var activeCube by remember { mutableStateOf<LutCube?>(null) }
                 var intensity by remember { mutableFloatStateOf(1f) }
                 var isCapturing by remember { mutableStateOf(false) }
+                var isCreatorOpen by remember { mutableStateOf(false) }
+                var creatorParams by remember { mutableStateOf(LutParams()) }
+                var creatorCube by remember { mutableStateOf<LutCube?>(null) }
+
+                val previewCube = if (isCreatorOpen) creatorCube else activeCube
+                val previewIntensity = if (isCreatorOpen) 1f else intensity
 
                 LaunchedEffect(Unit) {
                     presets = repository.loadPresets()
@@ -140,9 +148,11 @@ class MainActivity : ComponentActivity() {
                     CameraScreen(
                         presets = presets,
                         selectedPreset = selectedPreset,
-                        activeCube = activeCube,
-                        intensity = intensity,
+                        activeCube = previewCube,
+                        intensity = previewIntensity,
                         isCapturing = isCapturing,
+                        isCreatorOpen = isCreatorOpen,
+                        creatorParams = creatorParams,
                         cameraController = cameraController,
                         onSelectPreset = { preset ->
                             selectedPreset = preset
@@ -170,6 +180,41 @@ class MainActivity : ComponentActivity() {
                         },
                         onIntensityChange = { intensity = it },
                         onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                        onToggleCreator = { isCreatorOpen = !isCreatorOpen },
+                        onCreatorParamsChange = { newParams ->
+                            creatorParams = newParams
+                            creatorCube = if (newParams.isIdentity) {
+                                null
+                            } else {
+                                LutGenerator.buildCube(newParams)
+                            }
+                        },
+                        onSaveCustomLut = { name ->
+                            scope.launch {
+                                repository.saveGeneratedCube(name, creatorParams)
+                                    .onSuccess { saved ->
+                                        presets = repository.loadPresets()
+                                        selectedPreset = saved
+                                        activeCube = repository.loadCube(saved)
+                                        intensity = 1f
+                                        isCreatorOpen = false
+                                        creatorParams = LutParams()
+                                        creatorCube = null
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Saved LUT: ${saved.name}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .onFailure { err ->
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Save failed: ${err.message}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                            }
+                        },
                         onCapture = { lensFacing ->
                             if (isCapturing) return@CameraScreen
                             isCapturing = true
