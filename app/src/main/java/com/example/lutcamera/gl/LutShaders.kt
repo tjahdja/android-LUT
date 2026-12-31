@@ -122,7 +122,8 @@ object LutShaders {
             ids[0]
         }
 
-        lut.rgbData.position(0)
+        val bufferCopy = lut.rgbData.duplicate()
+        bufferCopy.position(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, texId)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -140,7 +141,7 @@ object LutShaders {
             0,
             GLES30.GL_RGBA,
             GLES30.GL_UNSIGNED_BYTE,
-            lut.rgbData
+            bufferCopy
         )
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, 0)
         return texId

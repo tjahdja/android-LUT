@@ -14,7 +14,7 @@ import java.util.Locale
 object MediaSaver {
 
     fun saveJpeg(context: Context, bitmap: Bitmap, lutName: String): Uri {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val safeLut = lutName
             .replace(Regex("[^a-zA-Z0-9_-]"), "_")
             .lowercase(Locale.ROOT)

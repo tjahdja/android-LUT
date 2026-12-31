@@ -7,8 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.LinkedHashMap
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 class LutRepository(private val context: Context) {
 
@@ -16,7 +16,22 @@ class LutRepository(private val context: Context) {
         File(context.filesDir, "luts").apply { mkdirs() }
     }
 
-    private val cubeCache = ConcurrentHashMap<String, LutCube>()
+    private val maxCacheEntries = 10
+    private val cubeCache = object : LinkedHashMap<String, LutCube>(maxCacheEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LutCube>?): Boolean {
+            return size > maxCacheEntries
+        }
+    }
+
+    private fun cacheGet(key: String): LutCube? = synchronized(cubeCache) { cubeCache[key] }
+
+    private fun cachePut(key: String, cube: LutCube) = synchronized(cubeCache) {
+        cubeCache[key] = cube
+    }
+
+    private fun cacheRemove(key: String) = synchronized(cubeCache) {
+        cubeCache.remove(key)
+    }
 
     suspend fun loadPresets(): List<LutPreset> = withContext(Dispatchers.IO) {
         val list = mutableListOf(LutPreset.ORIGINAL)
@@ -54,7 +69,7 @@ class LutRepository(private val context: Context) {
 
     suspend fun loadCube(preset: LutPreset): LutCube? = withContext(Dispatchers.IO) {
         if (preset.isOriginal) return@withContext null
-        cubeCache[preset.id]?.let { return@withContext it }
+        cacheGet(preset.id)?.let { return@withContext it }
 
         val parsed = when {
             preset.assetPath != null -> context.assets.open(preset.assetPath).use {
@@ -66,7 +81,7 @@ class LutRepository(private val context: Context) {
             else -> return@withContext null
         }
 
-        cubeCache[preset.id] = parsed
+        cachePut(preset.id, parsed)
         parsed
     }
 
@@ -123,14 +138,14 @@ class LutRepository(private val context: Context) {
             filePath = dest.absolutePath,
             isBuiltIn = false
         )
-        cubeCache[preset.id] = cube
+        cachePut(preset.id, cube)
         return preset
     }
 
     suspend fun deletePreset(preset: LutPreset) = withContext(Dispatchers.IO) {
         if (preset.isBuiltIn || preset.filePath == null) return@withContext
         File(preset.filePath).delete()
-        cubeCache.remove(preset.id)
+        cacheRemove(preset.id)
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
